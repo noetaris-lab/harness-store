@@ -2,11 +2,33 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { mkdtemp, rm, readFile, readdir, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import type { StoredRun } from '@noetaris/harness'
+import type { StoredRun, ForkCursor } from '@noetaris/harness'
 import { LocalFileSessionStore } from './local-file-session-store.js'
 import { ConcurrentModificationError } from '../errors.js'
 import { BranchNotFoundError } from '../errors.js'
 import { LocalFileSessionStore as IndexLocalFileSessionStore } from '../index.js'
+
+function makeForkCursor(): ForkCursor {
+  return {
+    kind: 'fork',
+    fork: 'review',
+    branches: [
+      {
+        name: 'credit',
+        status: 'paused',
+        state: { creditScore: null, $interrupt: { interruptId: '$auto:credit:0', prompt: 'need input' } },
+        cursor: 'checkCredit',
+        touchedKeys: [],
+      },
+      {
+        name: 'fraud',
+        status: 'done',
+        state: { fraudFlag: false },
+        touchedKeys: ['fraudFlag'],
+      },
+    ],
+  }
+}
 
 function makeRun(overrides: Partial<StoredRun & { agentId: string }> = {}): StoredRun {
   return {
@@ -540,6 +562,48 @@ describe('LocalFileSessionStore', () => {
 
       // assert
       expect(result).toEqual([r1, r2])
+    })
+
+  })
+
+  describe('fork/join step persistence (Phase 8)', () => {
+
+    it('round-trips a paused ForkCursor step through the JSON file, including nested branch state/cursor/touchedKeys', async () => {
+      // arrange
+      const store = new LocalFileSessionStore({ dir: tmpDir })
+      const forkCursor = makeForkCursor()
+      const paused = makeRun({ agentId: 'agentA', sessionId: 'sess-8-1', runId: 'run-a', version: 0, phase: 'paused', step: forkCursor })
+      await store.save('agentA', 'sess-8-1', paused)
+
+      // act — fresh store instance, forcing a real read off disk (not an in-process cache)
+      const store2 = new LocalFileSessionStore({ dir: tmpDir })
+      const loaded = await store2.load('agentA', 'sess-8-1')
+
+      // assert
+      expect(loaded!.phase).toBe('paused')
+      expect(loaded!.step).toEqual(forkCursor)
+    })
+
+    it('a fork that resumes to completion round-trips through the JSON file as a completed record', async () => {
+      // arrange
+      const store = new LocalFileSessionStore({ dir: tmpDir })
+      const forkCursor = makeForkCursor()
+      const paused = makeRun({ agentId: 'agentA', sessionId: 'sess-8-2', runId: 'run-a', version: 0, phase: 'paused', step: forkCursor })
+      await store.save('agentA', 'sess-8-2', paused)
+      const completed = makeRun({
+        agentId: 'agentA', sessionId: 'sess-8-2', runId: 'run-b', version: 1, phase: 'completed', signal: 'done',
+        finalState: { creditScore: 700, fraudFlag: false },
+      })
+      await store.save('agentA', 'sess-8-2', completed)
+
+      // act
+      const store2 = new LocalFileSessionStore({ dir: tmpDir })
+      const loaded = await store2.load('agentA', 'sess-8-2')
+
+      // assert
+      expect(loaded!.phase).toBe('completed')
+      expect(loaded!.step).toBeUndefined()
+      expect(loaded!.finalState).toEqual({ creditScore: 700, fraudFlag: false })
     })
 
   })

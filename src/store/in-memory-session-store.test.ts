@@ -1,7 +1,29 @@
 import { describe, it, expect } from 'vitest'
-import type { StoredRun } from '@noetaris/harness'
+import type { StoredRun, ForkCursor } from '@noetaris/harness'
 import { InMemorySessionStore } from './in-memory-session-store.js'
 import { BranchNotFoundError, ConcurrentModificationError } from '../errors.js'
+
+function makeForkCursor(): ForkCursor {
+  return {
+    kind: 'fork',
+    fork: 'review',
+    branches: [
+      {
+        name: 'credit',
+        status: 'paused',
+        state: { creditScore: null, $interrupt: { interruptId: '$auto:credit:0', prompt: 'need input' } },
+        cursor: 'checkCredit',
+        touchedKeys: [],
+      },
+      {
+        name: 'fraud',
+        status: 'done',
+        state: { fraudFlag: false },
+        touchedKeys: ['fraudFlag'],
+      },
+    ],
+  }
+}
 
 function makeRun(overrides: Partial<StoredRun> = {}): StoredRun {
   return {
@@ -396,6 +418,46 @@ describe('InMemorySessionStore', () => {
       expect(loaded!.settledAt).toBeTruthy()
       expect(() => new Date(loaded!.startedAt).toISOString()).not.toThrow()
       expect(() => new Date(loaded!.settledAt).toISOString()).not.toThrow()
+    })
+
+  })
+
+  describe('fork/join step persistence (Phase 8)', () => {
+
+    it('round-trips a paused ForkCursor step, including nested branch state/cursor/touchedKeys', async () => {
+      // arrange
+      const store = new InMemorySessionStore()
+      const forkCursor = makeForkCursor()
+      const paused = makeRun({ runId: 'run-a', sessionId: 's1', version: 0, phase: 'paused', step: forkCursor })
+
+      // act
+      await store.save('a1', 's1', paused)
+      const loaded = await store.load('a1', 's1')
+
+      // assert
+      expect(loaded!.phase).toBe('paused')
+      expect(loaded!.step).toEqual(forkCursor)
+    })
+
+    it('a fork that resumes to completion round-trips as a plain-string-free, completed record', async () => {
+      // arrange
+      const store = new InMemorySessionStore()
+      const forkCursor = makeForkCursor()
+      const paused = makeRun({ runId: 'run-a', sessionId: 's1', version: 0, phase: 'paused', step: forkCursor })
+      await store.save('a1', 's1', paused)
+      const completed = makeRun({
+        runId: 'run-b', sessionId: 's1', version: 1, phase: 'completed', signal: 'done',
+        finalState: { creditScore: 700, fraudFlag: false },
+      })
+
+      // act
+      await store.save('a1', 's1', completed)
+      const loaded = await store.load('a1', 's1')
+
+      // assert
+      expect(loaded!.phase).toBe('completed')
+      expect(loaded!.step).toBeUndefined()
+      expect(loaded!.finalState).toEqual({ creditScore: 700, fraudFlag: false })
     })
 
   })
