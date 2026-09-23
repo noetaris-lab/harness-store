@@ -1,6 +1,6 @@
 {
   "name": "@noetaris/harness-store",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Session store implementations for @noetaris/harness",
   "type": "module",
   "repository": {
@@ -38,6 +38,7 @@
       "esbuild"
     ]
   },
+  "dependencies": {},
   "devDependencies": {
     "@noetaris/harness": "link:../core",
     "@types/node": "^25.6.0",
