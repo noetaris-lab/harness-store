@@ -114,7 +114,10 @@ try {
 - `BranchNotFoundError` if the `runId` is not found in the source session's history
 
 **Behavior:**
-- Creates a synthetic `StoredRun` with `phase: 'paused'` and identical `initialState` and `finalState`
+- Creates a seed `StoredRun` with `phase: 'paused'`, no `step`, and identical `initialState` and `finalState`, so the next `agent.run()` on the new session runs from there
+- The seed's `branchedFrom` records the source: `{ sessionId, runId, carrier? }` (`carrier` is the source run's, when it has one). The new session's first run sees it as `RunContext.branchedFrom`, and `@noetaris/harness-otel` links that run to the source run
+- Branching a seed points at the run that seed came from, since a seed never ran itself
+- When a run id appears more than once in history (a paused run and the copy saved when its interrupt is answered), the first record is used
 - The new session appears in its own history with a single run
 - The source session is unaffected
 
@@ -278,6 +281,8 @@ export class MyCustomStore implements SessionStore {
   }
 }
 ```
+
+A custom `branch` should save the same seed shape — `phase: 'paused'`, no `step`, and `branchedFrom` — so the branched session runs and its first run can link to the source. The contract is documented on `SessionStore.branch` in `@noetaris/harness`.
 
 `loadHistory`, `branch`, `claim`, `release`, and `extendClaim` are optional — only `load` and `save` are required by the interface. Implement `claim`/`release`/`extendClaim` to support multi-process distributed locking (Layer 2 concurrency). See the TypeScript interface in `@noetaris/harness` for the full contract.
 
