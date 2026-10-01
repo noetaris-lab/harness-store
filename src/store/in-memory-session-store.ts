@@ -1,5 +1,6 @@
 import type { SessionStore, StoredRun } from '@noetaris/harness'
 import { randomUUID } from 'node:crypto'
+import { branchSeed } from './branch-seed.js'
 import { BranchNotFoundError, ConcurrentModificationError } from '../errors.js'
 
 /**
@@ -62,17 +63,7 @@ export class InMemorySessionStore implements SessionStore {
     const newSessionId = randomUUID()
     const now = new Date().toISOString()
 
-    const synthetic: StoredRun = {
-      agentId,
-      runId: randomUUID(),
-      sessionId: newSessionId,
-      version: 0,
-      startedAt: now,
-      settledAt: now,
-      phase: 'paused',
-      initialState: source.finalState,
-      finalState: source.finalState,
-    }
+    const synthetic = branchSeed(agentId, sessionId, newSessionId, source, now)
 
     await this.save(agentId, newSessionId, synthetic)
     return newSessionId

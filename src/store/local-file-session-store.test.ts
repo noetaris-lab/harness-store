@@ -624,3 +624,72 @@ describe('LocalFileSessionStore', () => {
   })
 
 })
+
+describe('LocalFileSessionStore — branch seed references', () => {
+  it('points the seed at a source run with a carrier, and gives the seed no carrier or step', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: tmpDir })
+    await store.save('agentA', 'sess-ref-1', makeRun({ agentId: 'agentA', runId: 'run-a', sessionId: 'sess-ref-1', carrier: { tp: 'tp-a' } }))
+
+    // act
+    const seed = await store.load('agentA', await store.branch('agentA', 'sess-ref-1', 'run-a'))
+
+    // assert
+    expect(seed!.branchedFrom).toEqual({ sessionId: 'sess-ref-1', runId: 'run-a', carrier: { tp: 'tp-a' } })
+    expect('carrier' in seed!).toBe(false)
+    expect('step' in seed!).toBe(false)
+  })
+
+  it('points the seed at a source run without a carrier, with no carrier key', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: tmpDir })
+    await store.save('agentA', 'sess-ref-2', makeRun({ agentId: 'agentA', runId: 'run-a', sessionId: 'sess-ref-2' }))
+
+    // act
+    const seed = await store.load('agentA', await store.branch('agentA', 'sess-ref-2', 'run-a'))
+
+    // assert
+    expect(seed!.branchedFrom).toEqual({ sessionId: 'sess-ref-2', runId: 'run-a' })
+    expect('carrier' in seed!.branchedFrom!).toBe(false)
+  })
+
+  it('branching a seed points the new seed at the run the first seed came from', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: tmpDir })
+    await store.save('agentA', 'sess-ref-3', makeRun({ agentId: 'agentA', runId: 'run-a', sessionId: 'sess-ref-3', carrier: { tp: 'tp-a' } }))
+    const s2 = await store.branch('agentA', 'sess-ref-3', 'run-a')
+    const s2Seed = await store.load('agentA', s2)
+
+    // act
+    const s3Seed = await store.load('agentA', await store.branch('agentA', s2, s2Seed!.runId))
+
+    // assert
+    expect(s3Seed!.branchedFrom).toEqual(s2Seed!.branchedFrom)
+    expect(s3Seed!.branchedFrom).toEqual({ sessionId: 'sess-ref-3', runId: 'run-a', carrier: { tp: 'tp-a' } })
+  })
+
+  it('branching a seed that has no branchedFrom gives a seed with no branchedFrom', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: tmpDir })
+    await store.save('agentA', 'sess-ref-4', makeRun({ agentId: 'agentA', runId: 'old-seed', sessionId: 'sess-ref-4', phase: 'paused' }))
+
+    // act
+    const seed = await store.load('agentA', await store.branch('agentA', 'sess-ref-4', 'old-seed'))
+
+    // assert
+    expect('branchedFrom' in seed!).toBe(false)
+  })
+
+  it('with two records of the same runId, branches from the first', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: tmpDir })
+    await store.save('agentA', 'sess-ref-5', makeRun({ agentId: 'agentA', runId: 'run-a', sessionId: 'sess-ref-5', version: 0, phase: 'paused', step: 'ask', finalState: { answered: false } }))
+    await store.save('agentA', 'sess-ref-5', makeRun({ agentId: 'agentA', runId: 'run-a', sessionId: 'sess-ref-5', version: 1, phase: 'paused', step: 'ask', finalState: { answered: true } }))
+
+    // act
+    const seed = await store.load('agentA', await store.branch('agentA', 'sess-ref-5', 'run-a'))
+
+    // assert
+    expect(seed!.finalState).toEqual({ answered: false })
+  })
+})

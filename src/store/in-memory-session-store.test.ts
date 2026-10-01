@@ -490,3 +490,72 @@ describe('InMemorySessionStore', () => {
   })
 
 })
+
+describe('InMemorySessionStore — branch seed references', () => {
+  it('points the seed at a source run with a carrier, and gives the seed no carrier or step', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', carrier: { tp: 'tp-a' } }))
+
+    // act
+    const seed = await store.load('a1', await store.branch('a1', 's1', 'run-a'))
+
+    // assert
+    expect(seed!.branchedFrom).toEqual({ sessionId: 's1', runId: 'run-a', carrier: { tp: 'tp-a' } })
+    expect('carrier' in seed!).toBe(false)
+    expect('step' in seed!).toBe(false)
+  })
+
+  it('points the seed at a source run without a carrier, with no carrier key', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1' }))
+
+    // act
+    const seed = await store.load('a1', await store.branch('a1', 's1', 'run-a'))
+
+    // assert
+    expect(seed!.branchedFrom).toEqual({ sessionId: 's1', runId: 'run-a' })
+    expect('carrier' in seed!.branchedFrom!).toBe(false)
+  })
+
+  it('branching a seed points the new seed at the run the first seed came from', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', carrier: { tp: 'tp-a' } }))
+    const s2 = await store.branch('a1', 's1', 'run-a')
+    const s2Seed = await store.load('a1', s2)
+
+    // act
+    const s3Seed = await store.load('a1', await store.branch('a1', s2, s2Seed!.runId))
+
+    // assert
+    expect(s3Seed!.branchedFrom).toEqual(s2Seed!.branchedFrom)
+    expect(s3Seed!.branchedFrom).toEqual({ sessionId: 's1', runId: 'run-a', carrier: { tp: 'tp-a' } })
+  })
+
+  it('branching a seed that has no branchedFrom gives a seed with no branchedFrom', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 's1', makeRun({ runId: 'old-seed', sessionId: 's1', phase: 'paused' }))
+
+    // act
+    const seed = await store.load('a1', await store.branch('a1', 's1', 'old-seed'))
+
+    // assert
+    expect('branchedFrom' in seed!).toBe(false)
+  })
+
+  it('with two records of the same runId, branches from the first', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', version: 0, phase: 'paused', step: 'ask', finalState: { answered: false } }))
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', version: 1, phase: 'paused', step: 'ask', finalState: { answered: true } }))
+
+    // act
+    const seed = await store.load('a1', await store.branch('a1', 's1', 'run-a'))
+
+    // assert
+    expect(seed!.finalState).toEqual({ answered: false })
+  })
+})

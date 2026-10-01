@@ -2,6 +2,7 @@ import type { SessionStore, StoredRun } from '@noetaris/harness'
 import { appendFile, readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { branchSeed } from './branch-seed.js'
 import { BranchNotFoundError, ConcurrentModificationError } from '../errors.js'
 
 /** Options for {@link LocalFileSessionStore}. */
@@ -86,17 +87,7 @@ export class LocalFileSessionStore implements SessionStore {
     const newSessionId = randomUUID()
     const now = new Date().toISOString()
 
-    const synthetic: StoredRun = {
-      agentId,
-      runId: randomUUID(),
-      sessionId: newSessionId,
-      version: 0,
-      startedAt: now,
-      settledAt: now,
-      phase: 'paused',
-      initialState: source.finalState,
-      finalState: source.finalState,
-    }
+    const synthetic = branchSeed(agentId, sessionId, newSessionId, source, now)
 
     await this.save(agentId, newSessionId, synthetic)
     return newSessionId
