@@ -120,6 +120,19 @@ try {
 - When a run id appears more than once in history (a paused run and the copy saved when its interrupt is answered), the first record is used
 - The new session appears in its own history with a single run
 - The source session is unaffected
+- The seed has no `requestId`, so no request of the source session is found in the new one
+
+#### `findRequest(agentId: string, sessionId: string, requestId: string): Promise<StoredRun | null>`
+
+Returns the newest run of the session saved with that `requestId`, or `null` when there is none.
+`@noetaris/harness` calls it when `agent.run()` gets a `requestId` that the session's latest run
+does not carry, so a late retry of an earlier request returns that request's outcome instead of
+running it again.
+
+```typescript
+const run = await store.findRequest('my-agent', 'chat-1', 'msg-1')
+// the latest run of request msg-1 (after its resumes), or null
+```
 
 ## `LocalFileSessionStore`
 
@@ -151,7 +164,7 @@ new LocalFileSessionStore(options: { dir: string })
 
 ### Methods
 
-All methods have the same signatures as `InMemorySessionStore`. See [`load`](#loadsessionid-string-promise), [`save`](#savesessionid-string-run-storedrun-promisevoid), [`loadHistory`](#loadhistorysessionid-string-promise), and [`branch`](#branchsessionid-string-runid-string-promisestring) above for parameter details.
+All methods have the same signatures as `InMemorySessionStore`. See [`load`](#loadsessionid-string-promise), [`save`](#savesessionid-string-run-storedrun-promisevoid), [`loadHistory`](#loadhistorysessionid-string-promise), [`branch`](#branchsessionid-string-runid-string-promisestring), and `findRequest` above for parameter details. `findRequest` reads the session's whole file, like `loadHistory`.
 
 ### When to Use `LocalFileSessionStore`
 
@@ -267,6 +280,11 @@ export class MyCustomStore implements SessionStore {
     // TODO: implement
   }
 
+  // Optional — lets a late retry of an earlier request be returned instead of run again
+  async findRequest(agentId: string, sessionId: string, requestId: string): Promise<StoredRun | null> {
+    // TODO: implement — the newest run with this requestId, or null
+  }
+
   // Optional — enables distributed claim/lease (Layer 2 concurrency)
   async claim(agentId: string, sessionId: string, options: ClaimOptions): Promise<Lease | null> {
     // TODO: implement — return Lease on success, null if already claimed
@@ -284,7 +302,7 @@ export class MyCustomStore implements SessionStore {
 
 A custom `branch` should save the same seed shape — `phase: 'paused'`, no `step`, and `branchedFrom` — so the branched session runs and its first run can link to the source. The contract is documented on `SessionStore.branch` in `@noetaris/harness`.
 
-`loadHistory`, `branch`, `claim`, `release`, and `extendClaim` are optional — only `load` and `save` are required by the interface. Implement `claim`/`release`/`extendClaim` to support multi-process distributed locking (Layer 2 concurrency). See the TypeScript interface in `@noetaris/harness` for the full contract.
+`loadHistory`, `branch`, `findRequest`, `claim`, `release`, and `extendClaim` are optional — only `load` and `save` are required by the interface. Without `findRequest`, `agent.run()` recognises a retry only of the session's latest request. Implement `claim`/`release`/`extendClaim` to support multi-process distributed locking (Layer 2 concurrency). See the TypeScript interface in `@noetaris/harness` for the full contract.
 
 ## License
 

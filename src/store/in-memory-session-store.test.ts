@@ -559,3 +559,47 @@ describe('InMemorySessionStore — branch seed references', () => {
     expect(seed!.finalState).toEqual({ answered: false })
   })
 })
+
+describe('InMemorySessionStore — findRequest', () => {
+  it('returns the newest run of a request, for an older and for the latest request', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    const v0 = makeRun({ agentId: 'a1', sessionId: 'im-find-1', runId: 'run-0', version: 0, phase: 'paused', step: 'ask', requestId: 'r1' })
+    const v1 = makeRun({ agentId: 'a1', sessionId: 'im-find-1', runId: 'run-1', version: 1, phase: 'completed', finalState: { done: true }, requestId: 'r1' })
+    const v2 = makeRun({ agentId: 'a1', sessionId: 'im-find-1', runId: 'run-2', version: 2, phase: 'completed', requestId: 'r2' })
+    await store.save('a1', 'im-find-1', v0)
+    await store.save('a1', 'im-find-1', v1)
+    await store.save('a1', 'im-find-1', v2)
+
+    // act
+    const older = await store.findRequest('a1', 'im-find-1', 'r1')
+    const newest = await store.findRequest('a1', 'im-find-1', 'r2')
+
+    // assert
+    expect(older).toEqual(v1)
+    expect(newest).toEqual(v2)
+  })
+
+  it('returns null for an unknown session, and never a run of another session or agent', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 'im-find-other', makeRun({ agentId: 'a1', sessionId: 'im-find-other', version: 0, requestId: 'r1' }))
+    await store.save('a2', 'im-find-2', makeRun({ agentId: 'a2', sessionId: 'im-find-2', version: 0, requestId: 'r1' }))
+
+    // act + assert
+    expect(await store.findRequest('a1', 'im-find-unknown', 'r1')).toBeNull()
+    expect(await store.findRequest('a1', 'im-find-2', 'r1')).toBeNull()
+  })
+
+  it('finds nothing in a session branched from a run with a requestId', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 'im-find-src', makeRun({ agentId: 'a1', sessionId: 'im-find-src', runId: 'src-run', version: 0, requestId: 'r1' }))
+
+    // act
+    const branched = await store.branch('a1', 'im-find-src', 'src-run')
+
+    // assert
+    expect(await store.findRequest('a1', branched, 'r1')).toBeNull()
+  })
+})

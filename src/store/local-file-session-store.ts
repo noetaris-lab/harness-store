@@ -3,6 +3,7 @@ import { appendFile, readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { branchSeed } from './branch-seed.js'
+import { newestWithRequest } from './find-request.js'
 import { BranchNotFoundError, ConcurrentModificationError } from '../errors.js'
 
 /** Options for {@link LocalFileSessionStore}. */
@@ -21,7 +22,7 @@ export interface LocalFileSessionStoreOptions {
  * Each `save()` appends a new line; `load()` reads the last line; `loadHistory()`
  * reads all lines. No locking is performed — suitable for single-process use.
  *
- * Supports the full optional API: `loadHistory` and `branch`.
+ * Supports the full optional API: `loadHistory`, `branch` and `findRequest`.
  *
  * @example
  * ```ts
@@ -74,6 +75,10 @@ export class LocalFileSessionStore implements SessionStore {
       }
       throw err
     }
+  }
+
+  async findRequest(agentId: string, sessionId: string, requestId: string): Promise<StoredRun | null> {
+    return newestWithRequest(await this.loadHistory(agentId, sessionId), requestId)
   }
 
   async branch(agentId: string, sessionId: string, runId: string): Promise<string> {
