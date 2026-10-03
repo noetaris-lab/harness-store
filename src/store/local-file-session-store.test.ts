@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtemp, rm, readFile, readdir, access } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, readFile, readdir, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { StoredRun, ForkCursor } from '@noetaris/harness'
@@ -59,14 +59,14 @@ describe('LocalFileSessionStore', () => {
 
   describe('file path construction', () => {
 
-    it('uses correct path pattern {dir}/{agentId}_{sessionId}.jsonl', async () => {
+    it('uses the path pattern {dir}/{agentId}/{sessionId}.jsonl', async () => {
       // arrange
       const store = new LocalFileSessionStore({ dir: tmpDir })
       const r1 = makeRun({ agentId: 'myAgent', sessionId: 'abc123' })
       await store.save('myAgent', 'abc123', r1)
 
       // act
-      const exists = await access(join(tmpDir, 'myAgent_abc123.jsonl')).then(() => true).catch(() => false)
+      const exists = await access(join(tmpDir, 'myAgent', 'abc123.jsonl')).then(() => true).catch(() => false)
 
       // assert
       expect(exists).toBe(true)
@@ -79,7 +79,7 @@ describe('LocalFileSessionStore', () => {
       await store.save('myAgent', 'abc123-slash', r1)
 
       // act
-      const exists = await access(join(tmpDir, 'myAgent_abc123-slash.jsonl')).then(() => true).catch(() => false)
+      const exists = await access(join(tmpDir, 'myAgent', 'abc123-slash.jsonl')).then(() => true).catch(() => false)
 
       // assert
       expect(exists).toBe(true)
@@ -186,7 +186,7 @@ describe('LocalFileSessionStore', () => {
       await store.save('agentA', 'sess-3-1', r1)
 
       // assert
-      const content = await readFile(join(tmpDir, 'agentA_sess-3-1.jsonl'), 'utf8')
+      const content = await readFile(join(tmpDir, 'agentA', 'sess-3-1.jsonl'), 'utf8')
       const lines = content.split('\n').filter(l => l.length > 0)
       expect(lines).toHaveLength(1)
       expect(JSON.parse(lines[0]!)).toEqual(r1)
@@ -203,7 +203,7 @@ describe('LocalFileSessionStore', () => {
       await store.save('agentA', 'sess-3-2', r2)
 
       // assert
-      const content = await readFile(join(tmpDir, 'agentA_sess-3-2.jsonl'), 'utf8')
+      const content = await readFile(join(tmpDir, 'agentA', 'sess-3-2.jsonl'), 'utf8')
       const lines = content.split('\n').filter(l => l.length > 0)
       expect(lines).toHaveLength(2)
       expect(JSON.parse(lines[0]!)).toEqual(r1)
@@ -219,7 +219,7 @@ describe('LocalFileSessionStore', () => {
       await store.save('agentA', 'sess-3-3', r1)
 
       // assert
-      const content = await readFile(join(tmpDir, 'agentA_sess-3-3.jsonl'), 'utf8')
+      const content = await readFile(join(tmpDir, 'agentA', 'sess-3-3.jsonl'), 'utf8')
       const lines = content.split('\n').filter(l => l.length > 0)
       expect(JSON.parse(lines[0]!)).toEqual(r1)
     })
@@ -266,11 +266,11 @@ describe('LocalFileSessionStore', () => {
       await store.save('agentA', 'sess-3-4b', r2)
 
       // assert
-      const content1 = await readFile(join(tmpDir, 'agentA_sess-3-4a.jsonl'), 'utf8')
+      const content1 = await readFile(join(tmpDir, 'agentA', 'sess-3-4a.jsonl'), 'utf8')
       const lines1 = content1.split('\n').filter(l => l.length > 0)
       expect(lines1).toHaveLength(1)
       expect(JSON.parse(lines1[0]!)).toEqual(r1)
-      const content2 = await readFile(join(tmpDir, 'agentA_sess-3-4b.jsonl'), 'utf8')
+      const content2 = await readFile(join(tmpDir, 'agentA', 'sess-3-4b.jsonl'), 'utf8')
       const lines2 = content2.split('\n').filter(l => l.length > 0)
       expect(lines2).toHaveLength(1)
       expect(JSON.parse(lines2[0]!)).toEqual(r2)
@@ -735,5 +735,90 @@ describe('LocalFileSessionStore — findRequest', () => {
 
     // assert
     expect(await store.findRequest('a1', branched, 'r1')).toBeNull()
+  })
+})
+
+describe('LocalFileSessionStore — file names', () => {
+  let root: string
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'lfss-names-'))
+  })
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  /** A fresh, existing directory under `root`. */
+  async function freshDir(name: string): Promise<string> {
+    const dir = join(root, name)
+    await mkdir(dir)
+    return dir
+  }
+
+  /** Every path under `base`, relative, directories ending in '/'. */
+  async function tree(base: string): Promise<string[]> {
+    const entries = await readdir(base, { recursive: true, withFileTypes: true })
+    return entries.map(e => join(e.parentPath, e.name).slice(base.length + 1) + (e.isDirectory() ? '/' : '')).sort()
+  }
+
+  it('keeps (a_b, c) and (a, b_c) apart', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: await freshDir('collide') })
+
+    // act
+    await store.save('a_b', 'c', makeRun({ agentId: 'a_b', sessionId: 'c', runId: 'r-ab' }))
+    await store.save('a', 'b_c', makeRun({ agentId: 'a', sessionId: 'b_c', runId: 'r-a' }))
+
+    // assert
+    expect((await store.load('a_b', 'c'))!.runId).toBe('r-ab')
+    expect((await store.load('a', 'b_c'))!.runId).toBe('r-a')
+    expect((await store.loadHistory('a_b', 'c')).map(r => r.runId)).toEqual(['r-ab'])
+  })
+
+  it('encodes hostile ids to exact names inside dir', async () => {
+    // arrange
+    const parent = await freshDir('hostile')
+    const dir = join(parent, 'sessions')
+    await mkdir(dir)
+    const store = new LocalFileSessionStore({ dir })
+    const pairs: [string, string][] = [['..', '../x'], ['..', '100%'], ['..', 'a*b'], ['..', 't\u0001'], ['.', 'a/b'], ['.', 'a%2Fb']]
+
+    // act
+    for (const [agentId, sessionId] of pairs) await store.save(agentId, sessionId, makeRun({ agentId, sessionId, runId: `${agentId}|${sessionId}` }))
+
+    // assert
+    expect(await tree(parent)).toEqual([
+      'sessions/',
+      'sessions/%2E./', 'sessions/%2E./%2E.%2Fx.jsonl', 'sessions/%2E./100%25.jsonl', 'sessions/%2E./a%2Ab.jsonl', 'sessions/%2E./t%01.jsonl',
+      'sessions/%2E/', 'sessions/%2E/a%2Fb.jsonl', 'sessions/%2E/a%252Fb.jsonl',
+    ].sort())
+    for (const [agentId, sessionId] of pairs) expect((await store.load(agentId, sessionId))!.runId).toBe(`${agentId}|${sessionId}`)
+  })
+
+  it('keeps readable ids as they are', async () => {
+    // arrange
+    const dir = await freshDir('readable')
+    const store = new LocalFileSessionStore({ dir })
+
+    // act
+    await store.save('trợ-lý', 'phiên 1', makeRun({ agentId: 'trợ-lý', sessionId: 'phiên 1' }))
+
+    // assert
+    expect(await tree(dir)).toEqual(['trợ-lý/', 'trợ-lý/phiên 1.jsonl'])
+  })
+
+  it('branch writes the new session under the same agent directory', async () => {
+    // arrange
+    const dir = await freshDir('branch')
+    const store = new LocalFileSessionStore({ dir })
+    await store.save('ag', 'src', makeRun({ agentId: 'ag', sessionId: 'src', runId: 'r1' }))
+
+    // act
+    const branched = await store.branch('ag', 'src', 'r1')
+
+    // assert
+    expect(await tree(dir)).toEqual(['ag/', `ag/${branched}.jsonl`, 'ag/src.jsonl'].sort())
+    expect(await store.loadHistory('ag', branched)).toHaveLength(1)
   })
 })

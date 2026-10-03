@@ -1,10 +1,19 @@
 import type { SessionStore, StoredRun } from '@noetaris/harness'
-import { appendFile, readFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { branchSeed } from './branch-seed.js'
 import { newestWithRequest } from './find-request.js'
 import { BranchNotFoundError, ConcurrentModificationError } from '../errors.js'
+
+/**
+ * Turns an id into a file or directory name: percent-encodes `%`, path separators, characters
+ * Windows forbids, control characters and a leading `.`; everything else stays readable.
+ * Distinct ids give distinct names, and no name is `.`, `..` or hidden.
+ */
+function encodeId(id: string): string {
+  return id.replace(/^\.|[%/\\<>:"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)
+}
 
 /** Options for {@link LocalFileSessionStore}. */
 export interface LocalFileSessionStoreOptions {
@@ -17,7 +26,8 @@ export interface LocalFileSessionStoreOptions {
 
 /**
  * File-system {@link SessionStore} that persists each session as a JSONL file
- * named `<agentId>_<sessionId>.jsonl` under the configured directory.
+ * `<dir>/<agentId>/<sessionId>.jsonl`. Both ids are encoded with {@link encodeId}, so any id
+ * maps to its own file inside `dir`; the agent directory is created on the first save.
  *
  * Each `save()` appends a new line; `load()` reads the last line; `loadHistory()`
  * reads all lines. No locking is performed — suitable for single-process use.
@@ -38,7 +48,7 @@ export class LocalFileSessionStore implements SessionStore {
   }
 
   private filePath(agentId: string, sessionId: string): string {
-    return join(this.dir, `${agentId}_${sessionId}.jsonl`)
+    return join(this.dir, encodeId(agentId), `${encodeId(sessionId)}.jsonl`)
   }
 
   async load(agentId: string, sessionId: string): Promise<StoredRun | null> {
@@ -62,6 +72,7 @@ export class LocalFileSessionStore implements SessionStore {
     if (run.version !== expectedVersion) {
       throw new ConcurrentModificationError(sessionId, run.version, current?.version ?? -1)
     }
+    await mkdir(join(this.dir, encodeId(agentId)), { recursive: true })
     await appendFile(this.filePath(agentId, sessionId), JSON.stringify(run) + '\n')
   }
 

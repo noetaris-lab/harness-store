@@ -138,9 +138,13 @@ const run = await store.findRequest('my-agent', 'chat-1', 'msg-1')
 
 A file-system-backed session store that persists each session as a JSONL file. Each line in the file is one `StoredRun` record, in append order.
 
-**File layout:** `{dir}/{agentId}_{sessionId}.jsonl`
+**File layout:** `{dir}/{agentId}/{sessionId}.jsonl`
 
-The `dir` directory must already exist — the constructor does not create it.
+The `dir` directory must already exist — the constructor does not create it. Each agent's directory is created on its first save.
+
+Ids are used as names almost as they are. Only `%`, `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`, control characters and a leading `.` are percent-encoded (`a/b` → `a%2Fb`, `.hidden` → `%2Ehidden`), so every id gets its own file inside `dir`, and names like `trợ-lý` or `phiên 1` stay readable.
+
+> **Changed layout.** Earlier versions wrote `{dir}/{agentId}_{sessionId}.jsonl`, where two different id pairs could share a file (`a_b` + `c` and `a` + `b_c`) and an id containing `../` wrote outside `dir`. Files in the old layout are not read; there is no migration.
 
 ### Quick Start
 
