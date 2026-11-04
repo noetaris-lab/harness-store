@@ -59,7 +59,7 @@ export class InMemorySessionStore implements SessionStore {
 
   async branch(agentId: string, sessionId: string, runId: string): Promise<string> {
     const runs = this.history.get(this.key(agentId, sessionId)) ?? []
-    const source = runs.find(entry => entry.runId === runId)
+    const source = runs.filter(entry => entry.runId === runId).at(-1)
 
     if (source === undefined) {
       throw new BranchNotFoundError(sessionId, runId)

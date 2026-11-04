@@ -94,7 +94,7 @@ export class LocalFileSessionStore implements SessionStore {
 
   async branch(agentId: string, sessionId: string, runId: string): Promise<string> {
     const history = await this.loadHistory(agentId, sessionId)
-    const source = history.find(entry => entry.runId === runId)
+    const source = history.filter(entry => entry.runId === runId).at(-1)
 
     if (source === undefined) {
       throw new BranchNotFoundError(sessionId, runId)

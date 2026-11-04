@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { StoredRun, ForkCursor } from '@noetaris/harness'
+import type { StoredRun, ForkCursor, Lease, SessionStore } from '@noetaris/harness'
 import { InMemorySessionStore } from './in-memory-session-store.js'
 import { BranchNotFoundError, ConcurrentModificationError } from '../errors.js'
 
@@ -546,7 +546,7 @@ describe('InMemorySessionStore — branch seed references', () => {
     expect('branchedFrom' in seed!).toBe(false)
   })
 
-  it('with two records of the same runId, branches from the first', async () => {
+  it('with two records of the same runId, branches from the last', async () => {
     // arrange
     const store = new InMemorySessionStore()
     await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', version: 0, phase: 'paused', step: 'ask', finalState: { answered: false } }))
@@ -556,7 +556,7 @@ describe('InMemorySessionStore — branch seed references', () => {
     const seed = await store.load('a1', await store.branch('a1', 's1', 'run-a'))
 
     // assert
-    expect(seed!.finalState).toEqual({ answered: false })
+    expect(seed!.finalState).toEqual({ answered: true })
   })
 })
 
@@ -601,5 +601,52 @@ describe('InMemorySessionStore — findRequest', () => {
 
     // assert
     expect(await store.findRequest('a1', branched, 'r1')).toBeNull()
+  })
+})
+
+describe('InMemorySessionStore — branch on a run with several rows', () => {
+  it('seeds from a last row in phase running: paused, no step, its state, branchedFrom the run', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', version: 0, phase: 'running', step: 'b', finalState: { n: 1 }, carrier: { tp: 'tp-a' } }))
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', version: 1, phase: 'running', step: 'c', finalState: { n: 2 }, carrier: { tp: 'tp-a' } }))
+
+    // act
+    const seed = await store.load('a1', await store.branch('a1', 's1', 'run-a'))
+
+    // assert
+    expect(seed!.phase).toBe('paused')
+    expect('step' in seed!).toBe(false)
+    expect(seed!.finalState).toEqual({ n: 2 })
+    expect(seed!.branchedFrom).toEqual({ sessionId: 's1', runId: 'run-a', carrier: { tp: 'tp-a' } })
+  })
+
+  it('ignores the rows of a later run', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', version: 0, phase: 'running', step: 'b', finalState: { n: 1 } }))
+    await store.save('a1', 's1', makeRun({ runId: 'run-a', sessionId: 's1', version: 1, phase: 'completed', finalState: { n: 2 } }))
+    await store.save('a1', 's1', makeRun({ runId: 'run-b', sessionId: 's1', version: 2, phase: 'completed', finalState: { n: 3 } }))
+
+    // act
+    const seed = await store.load('a1', await store.branch('a1', 's1', 'run-a'))
+
+    // assert
+    expect(seed!.finalState).toEqual({ n: 2 })
+  })
+})
+
+describe('InMemorySessionStore — save options', () => {
+  it('saves when given a lease, since it has no claims to check it against', async () => {
+    // arrange
+    const store: SessionStore = new InMemorySessionStore()
+    const lease: Lease = { expiresAt: 0, agentId: 'a1', sessionId: 's1', token: { nonce: 'any' } }
+    const run = makeRun({ sessionId: 's1', version: 0 })
+
+    // act
+    await store.save('a1', 's1', run, { lease })
+
+    // assert
+    expect(await store.load('a1', 's1')).toEqual(run)
   })
 })

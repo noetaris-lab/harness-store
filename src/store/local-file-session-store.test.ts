@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { mkdtemp, mkdir, rm, readFile, readdir, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import type { StoredRun, ForkCursor } from '@noetaris/harness'
+import type { StoredRun, ForkCursor, Lease, SessionStore } from '@noetaris/harness'
 import { LocalFileSessionStore } from './local-file-session-store.js'
 import { ConcurrentModificationError } from '../errors.js'
 import { BranchNotFoundError } from '../errors.js'
@@ -680,7 +680,7 @@ describe('LocalFileSessionStore — branch seed references', () => {
     expect('branchedFrom' in seed!).toBe(false)
   })
 
-  it('with two records of the same runId, branches from the first', async () => {
+  it('with two records of the same runId, branches from the last', async () => {
     // arrange
     const store = new LocalFileSessionStore({ dir: tmpDir })
     await store.save('agentA', 'sess-ref-5', makeRun({ agentId: 'agentA', runId: 'run-a', sessionId: 'sess-ref-5', version: 0, phase: 'paused', step: 'ask', finalState: { answered: false } }))
@@ -690,7 +690,7 @@ describe('LocalFileSessionStore — branch seed references', () => {
     const seed = await store.load('agentA', await store.branch('agentA', 'sess-ref-5', 'run-a'))
 
     // assert
-    expect(seed!.finalState).toEqual({ answered: false })
+    expect(seed!.finalState).toEqual({ answered: true })
   })
 })
 
@@ -820,5 +820,52 @@ describe('LocalFileSessionStore — file names', () => {
     // assert
     expect(await tree(dir)).toEqual(['ag/', `ag/${branched}.jsonl`, 'ag/src.jsonl'].sort())
     expect(await store.loadHistory('ag', branched)).toHaveLength(1)
+  })
+})
+
+describe('LocalFileSessionStore — branch on a run with several rows', () => {
+  it('seeds from a last row in phase running: paused, no step, its state, branchedFrom the run', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: tmpDir })
+    await store.save('ag', 'multi-2', makeRun({ agentId: 'ag', runId: 'run-a', sessionId: 'multi-2', version: 0, phase: 'running', step: 'b', finalState: { n: 1 }, carrier: { tp: 'tp-a' } }))
+    await store.save('ag', 'multi-2', makeRun({ agentId: 'ag', runId: 'run-a', sessionId: 'multi-2', version: 1, phase: 'running', step: 'c', finalState: { n: 2 }, carrier: { tp: 'tp-a' } }))
+
+    // act
+    const seed = await store.load('ag', await store.branch('ag', 'multi-2', 'run-a'))
+
+    // assert
+    expect(seed!.phase).toBe('paused')
+    expect('step' in seed!).toBe(false)
+    expect(seed!.finalState).toEqual({ n: 2 })
+    expect(seed!.branchedFrom).toEqual({ sessionId: 'multi-2', runId: 'run-a', carrier: { tp: 'tp-a' } })
+  })
+
+  it('ignores the rows of a later run', async () => {
+    // arrange
+    const store = new LocalFileSessionStore({ dir: tmpDir })
+    await store.save('ag', 'multi-3', makeRun({ agentId: 'ag', runId: 'run-a', sessionId: 'multi-3', version: 0, phase: 'running', step: 'b', finalState: { n: 1 } }))
+    await store.save('ag', 'multi-3', makeRun({ agentId: 'ag', runId: 'run-a', sessionId: 'multi-3', version: 1, phase: 'completed', finalState: { n: 2 } }))
+    await store.save('ag', 'multi-3', makeRun({ agentId: 'ag', runId: 'run-b', sessionId: 'multi-3', version: 2, phase: 'completed', finalState: { n: 3 } }))
+
+    // act
+    const seed = await store.load('ag', await store.branch('ag', 'multi-3', 'run-a'))
+
+    // assert
+    expect(seed!.finalState).toEqual({ n: 2 })
+  })
+})
+
+describe('LocalFileSessionStore — save options', () => {
+  it('saves when given a lease, since it has no claims to check it against', async () => {
+    // arrange
+    const store: SessionStore = new LocalFileSessionStore({ dir: tmpDir })
+    const lease: Lease = { expiresAt: 0, agentId: 'ag', sessionId: 'opt-1', token: { nonce: 'any' } }
+    const run = makeRun({ agentId: 'ag', sessionId: 'opt-1', version: 0 })
+
+    // act
+    await store.save('ag', 'opt-1', run, { lease })
+
+    // assert
+    expect(await store.load('ag', 'opt-1')).toEqual(run)
   })
 })
