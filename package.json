@@ -1,6 +1,6 @@
 {
   "name": "@noetaris/harness-store",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Session store implementations for @noetaris/harness",
   "type": "module",
   "repository": {
