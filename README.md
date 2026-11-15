@@ -60,6 +60,8 @@ if (run === null) {
 
 Persists a run to the store. The run becomes the latest for this session and is appended to the session's history.
 
+The core may pass a fourth argument, `SaveOptions` (`{ lease? }`). These stores have no claims, so they ignore it and check only the version.
+
 ```typescript
 const run: StoredRun = {
   agentId: 'my-agent',
@@ -117,7 +119,7 @@ try {
 - Creates a seed `StoredRun` with `phase: 'paused'`, no `step`, and identical `initialState` and `finalState`, so the next `agent.run()` on the new session runs from there
 - The seed's `branchedFrom` records the source: `{ sessionId, runId, carrier? }` (`carrier` is the source run's, when it has one). The new session's first run sees it as `RunContext.branchedFrom`, and `@noetaris/harness-otel` links that run to the source run
 - Branching a seed points at the run that seed came from, since a seed never ran itself
-- When a run id appears more than once in history (a paused run and the copy saved when its interrupt is answered), the first record is used
+- When a run id appears more than once in history (a paused run and the copy saved when its interrupt is answered, or the checkpoints of a run with `checkpoint: 'step'`), the last record is used
 - The new session appears in its own history with a single run
 - The source session is unaffected
 - The seed has no `requestId`, so no request of the source session is found in the new one
@@ -263,15 +265,15 @@ For production use, see [`@noetaris/harness-store-redis`](https://github.com/noe
 To create your own store, implement the `SessionStore` interface from `@noetaris/harness`:
 
 ```typescript
-import type { SessionStore, StoredRun } from '@noetaris/harness'
+import type { SessionStore, StoredRun, SaveOptions } from '@noetaris/harness'
 
 export class MyCustomStore implements SessionStore {
   async load(agentId: string, sessionId: string): Promise<StoredRun | null> {
     // TODO: implement
   }
 
-  async save(agentId: string, sessionId: string, run: StoredRun): Promise<void> {
-    // TODO: implement
+  async save(agentId: string, sessionId: string, run: StoredRun, options?: SaveOptions): Promise<void> {
+    // TODO: implement — with options.lease, check the claim first (see below), then the version
   }
 
   // Optional — enables session history queries
@@ -303,6 +305,10 @@ export class MyCustomStore implements SessionStore {
   }
 }
 ```
+
+**Fencing.** If your store implements `claim`, make `save` check `options.lease`. When it is given, check — in the same atomic step as the version check, and before it — that the session's current claim is the one this lease was issued for. Compare your own claim id (a nonce in `lease.token`), never times. If it is not, write nothing and throw an `Error` whose `name` is `'LeaseLostError'`, whatever the version. The harness then stops the stale run with `LeaseExpiredError`. A store that ignores `options` keeps working, but a stale instance can overwrite the new owner's progress.
+
+A run can have several records with the same `runId` (an answered interrupt; checkpoints with `phase: 'running'`). `findRequest` returns the newest one; a custom `branch` should use the last one.
 
 A custom `branch` should save the same seed shape — `phase: 'paused'`, no `step`, and `branchedFrom` — so the branched session runs and its first run can link to the source. The contract is documented on `SessionStore.branch` in `@noetaris/harness`.
 
