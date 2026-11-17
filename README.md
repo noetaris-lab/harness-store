@@ -10,6 +10,8 @@ Currently provides:
 - **InMemorySessionStore** — In-memory implementation for development, testing, and ephemeral sessions
 - **LocalFileSessionStore** — File-system implementation that persists sessions as JSONL files, surviving process restarts
 
+A run that stands on an error is saved with it: `finalState.$error` (also in checkpoint rows) holds the error as `@noetaris/harness` copied it, with its `name`, `message`, stack trace, `cause` and the error's own fields. `LocalFileSessionStore` writes them to the session's file. Keep secrets off error objects.
+
 For production deployments, use a dedicated store package:
 - [`@noetaris/harness-store-redis`](https://github.com/noetaris-lab/harness-store-redis) — Redis-backed store with atomic Lua CAS and distributed claim/lease
 - [`@noetaris/harness-store-postgres`](https://github.com/noetaris-lab/harness-store-postgres) — PostgreSQL-backed store with full history and branching support

@@ -650,3 +650,29 @@ describe('InMemorySessionStore — save options', () => {
     expect(await store.load('a1', 's1')).toEqual(run)
   })
 })
+
+describe('InMemorySessionStore — the error in the state', () => {
+  /** What `@noetaris/harness` writes into `state.$error`: a plain copy of the thrown error. */
+  const errorInState = {
+    name: 'QuotaError',
+    message: 'quota used up',
+    stack: 'QuotaError: quota used up\n    at call (file:///app/steps.js:10:9)',
+    code: 'E_QUOTA',
+    status: 429,
+    request: { url: '/v1/x', retries: [1, 2] },
+    cause: { name: 'RangeError', message: 'socket closed', stack: 'RangeError: socket closed\n    at read (node:net:1:1)' },
+  }
+
+  it('loads $error with the name, message, stack, fields and cause it was saved with', async () => {
+    // arrange
+    const store = new InMemorySessionStore()
+    const run = makeRun({ sessionId: 'err-1', phase: 'paused', step: 'recover', signal: '$interrupt', finalState: { note: 'x', $error: errorInState } })
+
+    // act
+    await store.save('a1', 'err-1', run)
+    const loaded = await store.load('a1', 'err-1')
+
+    // assert
+    expect(loaded?.finalState['$error']).toEqual(errorInState)
+  })
+})
