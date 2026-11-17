@@ -144,7 +144,11 @@ A file-system-backed session store that persists each session as a JSONL file. E
 
 **File layout:** `{dir}/{agentId}/{sessionId}.jsonl`
 
-The `dir` directory must already exist — the constructor does not create it. Each agent's directory is created on its first save.
+The `dir` directory does not have to exist. The constructor does not touch the disk. The first `save()` creates `dir`, with its missing parents, and the agent's directory in it (Node's default mode, less the process umask).
+
+- Before the first save, and for any session that has no file: `load()` and `findRequest()` return `null`, `loadHistory()` returns `[]`, and `branch()` throws `BranchNotFoundError`. None of them creates anything.
+- A `save()` that fails the version check (`ConcurrentModificationError`) creates nothing either.
+- Any other file-system error is passed on as Node reports it. When `dir` is a file, every method rejects with `ENOTDIR`. When the process may not write to `dir`, the read methods still work and `save()` rejects with `EACCES`.
 
 Ids are used as names almost as they are. Only `%`, `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`, control characters and a leading `.` are percent-encoded (`a/b` → `a%2Fb`, `.hidden` → `%2Ehidden`), so every id gets its own file inside `dir`, and names like `trợ-lý` or `phiên 1` stay readable.
 
@@ -154,9 +158,8 @@ Ids are used as names almost as they are. Only `%`, `/`, `\`, `<`, `>`, `:`, `"`
 
 ```typescript
 import { LocalFileSessionStore } from '@noetaris/harness-store'
-import { mkdir } from 'node:fs/promises'
 
-await mkdir('./sessions', { recursive: true })
+// ./sessions is created on the first save
 const store = new LocalFileSessionStore({ dir: './sessions' })
 ```
 
@@ -168,7 +171,7 @@ new LocalFileSessionStore(options: { dir: string })
 
 | Option | Type | Description |
 |--------|------|-------------|
-| `dir` | `string` | Absolute or relative path to the directory where session files are stored. Must exist before construction. |
+| `dir` | `string` | Absolute or relative path to the directory where session files are stored. It does not have to exist: the first `save()` creates it, with its missing parents. |
 
 ### Methods
 
@@ -230,7 +233,7 @@ Thrown by `InMemorySessionStore` and `LocalFileSessionStore`.
 
 ### `LeaseNotFoundError`
 
-Thrown by `extendClaim()` when the claim key no longer exists or the nonce does not match. This means the lease has expired (another instance may have claimed the session) or was already released.
+For custom stores with claims. `extendClaim()` throws it when the lease's claim is gone: it was released, or another instance took it over after it expired. `InMemorySessionStore` and `LocalFileSessionStore` have no claims and never throw it.
 
 ```typescript
 import { LeaseNotFoundError } from '@noetaris/harness-store'
@@ -245,7 +248,11 @@ try {
 }
 ```
 
-Thrown by custom `SessionStore` implementations that support the optional `extendClaim()` method. The framework's `ctx.keepAlive()` handles this internally — callers of `ctx.keepAlive()` do not need to catch it.
+`@noetaris/harness` recognises the error by `name`, so a custom store may throw this class or its own error named `'LeaseNotFoundError'`. What the harness does depends on who called `extendClaim()`:
+
+- **At a step boundary** (before every step but the first of a run that holds a claim): the run stops there and settles `$error` with `LeaseExpiredError`, whose `cause` is this error. No further step runs and nothing is saved.
+- **`await ctx.keepAlive()`** in a step: the promise rejects with this error. Uncaught, it fails the step like any other error the step throws.
+- **`ctx.keepAlive({ every })`** (background renewal): the error is ignored, and the run stops at the next step boundary.
 
 ## When to Use `InMemorySessionStore`
 
@@ -303,7 +310,8 @@ export class MyCustomStore implements SessionStore {
   }
 
   async extendClaim(lease: Lease, options: ClaimOptions): Promise<Lease> {
-    // TODO: implement — throw LeaseNotFoundError if key absent or nonce mismatch
+    // TODO: implement — throw LeaseNotFoundError if key absent or nonce mismatch.
+    // Called before every step but the first of a run that holds a claim, and from ctx.keepAlive()
   }
 }
 ```

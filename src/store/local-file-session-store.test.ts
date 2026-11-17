@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { mkdtemp, mkdir, rm, readFile, readdir, access } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, readFile, readdir, access, writeFile, chmod, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { StoredRun, ForkCursor, Lease, SessionStore } from '@noetaris/harness'
@@ -43,6 +43,12 @@ function makeRun(overrides: Partial<StoredRun & { agentId: string }> = {}): Stor
     finalState: {},
     ...overrides,
   }
+}
+
+/** Every path under `base`, relative, directories ending in '/'. */
+async function tree(base: string): Promise<string[]> {
+  const entries = await readdir(base, { recursive: true, withFileTypes: true })
+  return entries.map(e => join(e.parentPath, e.name).slice(base.length + 1) + (e.isDirectory() ? '/' : '')).sort()
 }
 
 let tmpDir: string
@@ -756,12 +762,6 @@ describe('LocalFileSessionStore — file names', () => {
     return dir
   }
 
-  /** Every path under `base`, relative, directories ending in '/'. */
-  async function tree(base: string): Promise<string[]> {
-    const entries = await readdir(base, { recursive: true, withFileTypes: true })
-    return entries.map(e => join(e.parentPath, e.name).slice(base.length + 1) + (e.isDirectory() ? '/' : '')).sort()
-  }
-
   it('keeps (a_b, c) and (a, b_c) apart', async () => {
     // arrange
     const store = new LocalFileSessionStore({ dir: await freshDir('collide') })
@@ -893,5 +893,145 @@ describe('LocalFileSessionStore — the error in the state', () => {
 
     // assert
     expect(loaded?.finalState['$error']).toEqual(errorInState)
+  })
+})
+
+describe('LocalFileSessionStore — the directory', () => {
+  let root: string
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'lfss-dir-'))
+  })
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  /** The `code` of the file-system error `action` rejects with. */
+  async function fsErrorCode(action: () => Promise<unknown>): Promise<string | undefined> {
+    try {
+      await action()
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code // as: fs rejections are ErrnoException at runtime
+    }
+    throw new Error('expected a rejection')
+  }
+
+  it('the constructor does not create the directory', async () => {
+    // arrange
+    const base = join(root, 'ctor')
+
+    // act
+    new LocalFileSessionStore({ dir: join(base, 'sessions') })
+
+    // assert
+    await expect(access(base)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('save creates a missing directory with its missing parents, and the run loads back', async () => {
+    // arrange
+    const base = join(root, 'save')
+    const dir = join(base, 'data', 'sessions')
+    const store = new LocalFileSessionStore({ dir })
+    const run = makeRun({ agentId: 'agent1', sessionId: 's1', runId: 'r1', requestId: 'q1' })
+
+    // act
+    await store.save('agent1', 's1', run)
+
+    // assert
+    expect(await tree(base)).toEqual(['data/', 'data/sessions/', 'data/sessions/agent1/', 'data/sessions/agent1/s1.jsonl'])
+    const reopened = new LocalFileSessionStore({ dir })
+    expect(await reopened.load('agent1', 's1')).toEqual(run)
+    expect(await reopened.loadHistory('agent1', 's1')).toEqual([run])
+    expect(await reopened.findRequest('agent1', 's1', 'q1')).toEqual(run)
+  })
+
+  it.skipIf(process.platform === 'win32')('save creates the directories with the default mode, less the umask', async () => {
+    // arrange
+    const dir = join(root, 'mode', 'sessions')
+    const store = new LocalFileSessionStore({ dir })
+
+    // act
+    await store.save('agent1', 's1', makeRun({ agentId: 'agent1', sessionId: 's1' }))
+
+    // assert
+    const expected = 0o777 & ~process.umask()
+    for (const created of [join(root, 'mode'), dir, join(dir, 'agent1')]) {
+      expect((await stat(created)).mode & 0o777).toBe(expected)
+    }
+  })
+
+  it('the read methods find nothing in a missing directory and do not create it', async () => {
+    // arrange
+    const base = join(root, 'reads')
+    const store = new LocalFileSessionStore({ dir: join(base, 'sessions') })
+
+    // act + assert
+    expect(await store.load('agent1', 's1')).toBeNull()
+    expect(await store.loadHistory('agent1', 's1')).toEqual([])
+    expect(await store.findRequest('agent1', 's1', 'q1')).toBeNull()
+    await expect(store.branch('agent1', 's1', 'r1')).rejects.toBeInstanceOf(BranchNotFoundError)
+    await expect(access(base)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('a save that fails the version check does not create the directory', async () => {
+    // arrange
+    const base = join(root, 'conflict')
+    const store = new LocalFileSessionStore({ dir: join(base, 'sessions') })
+
+    // act + assert
+    await expect(store.save('agent1', 's1', makeRun({ agentId: 'agent1', sessionId: 's1', version: 1 })))
+      .rejects.toBeInstanceOf(ConcurrentModificationError)
+    await expect(access(base)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('branch works in a directory that the first save created', async () => {
+    // arrange
+    const dir = join(root, 'branch', 'sessions')
+    const store = new LocalFileSessionStore({ dir })
+    await store.save('agent1', 's1', makeRun({ agentId: 'agent1', sessionId: 's1', runId: 'r1', finalState: { n: 1 } }))
+
+    // act
+    const branched = await store.branch('agent1', 's1', 'r1')
+
+    // assert
+    expect(await store.load('agent1', branched)).toMatchObject({ phase: 'paused', finalState: { n: 1 } })
+  })
+
+  it.skipIf(process.platform === 'win32')('every method rejects with ENOTDIR when dir is a file, and leaves the file alone', async () => {
+    // arrange
+    const file = join(root, 'a-file')
+    await writeFile(file, 'not a directory')
+    const store = new LocalFileSessionStore({ dir: file })
+
+    // act + assert
+    expect(await fsErrorCode(() => store.load('agent1', 's1'))).toBe('ENOTDIR')
+    expect(await fsErrorCode(() => store.loadHistory('agent1', 's1'))).toBe('ENOTDIR')
+    expect(await fsErrorCode(() => store.findRequest('agent1', 's1', 'q1'))).toBe('ENOTDIR')
+    expect(await fsErrorCode(() => store.branch('agent1', 's1', 'r1'))).toBe('ENOTDIR')
+    expect(await fsErrorCode(() => store.save('agent1', 's1', makeRun({ agentId: 'agent1', sessionId: 's1' })))).toBe('ENOTDIR')
+    expect(await readFile(file, 'utf8')).toBe('not a directory')
+  })
+
+  // A process that runs as root writes into a read-only directory, so there is nothing to see.
+  const cannotDenyWrites = process.platform === 'win32' || process.getuid?.() === 0
+
+  it.skipIf(cannotDenyWrites)('in a directory without write permission the read methods find nothing and save rejects with EACCES', async () => {
+    // arrange
+    const dir = join(root, 'read-only')
+    await mkdir(dir)
+    await chmod(dir, 0o555)
+    const store = new LocalFileSessionStore({ dir })
+
+    try {
+      // act + assert
+      expect(await store.load('agent1', 's1')).toBeNull()
+      expect(await store.loadHistory('agent1', 's1')).toEqual([])
+      expect(await store.findRequest('agent1', 's1', 'q1')).toBeNull()
+      expect(await fsErrorCode(() => store.save('agent1', 's1', makeRun({ agentId: 'agent1', sessionId: 's1' })))).toBe('EACCES')
+      expect(await readdir(dir)).toEqual([])
+    } finally {
+      await chmod(dir, 0o755)
+    }
   })
 })

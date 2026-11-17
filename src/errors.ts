@@ -17,12 +17,17 @@ export class BranchNotFoundError extends Error {
 }
 
 /**
- * Thrown by {@link SessionStore.extendClaim} when the claim key no longer
- * exists or the nonce does not match.
+ * For custom stores with claims: thrown by `extendClaim` when the lease's claim is gone. It was
+ * released, or another instance took it over after it expired. The stores of this package have
+ * no claims and never throw it.
  *
- * This means the lease has already expired (another instance may have claimed
- * the session) or was released. The framework detects the actual expiry at the
- * next step boundary via the local `lease.expiresAt` check.
+ * The framework calls `extendClaim` before every step but the first of a run that holds a claim,
+ * and from `ctx.keepAlive()`. It recognises this error by its `name`:
+ * - at a step boundary the run stops there and settles `$error` with `LeaseExpiredError`, whose
+ *   `cause` is this error;
+ * - `await ctx.keepAlive()` rejects with this error inside the step;
+ * - the background renewal `ctx.keepAlive({ every })` ignores it, and the run stops at the next
+ *   step boundary.
  */
 export class LeaseNotFoundError extends Error {
   readonly sessionId: string

@@ -19,7 +19,11 @@ function encodeId(id: string): string {
 export interface LocalFileSessionStoreOptions {
   /**
    * Absolute or relative path to the directory where session files are stored.
-   * The directory must already exist — the constructor does not create it.
+   * It does not have to exist. The constructor does not touch the disk; the first `save()`
+   * creates the directory, with its missing parents. Until then `load()`, `loadHistory()` and
+   * `findRequest()` find nothing and `branch()` throws `BranchNotFoundError`.
+   * Any other file-system error is passed on as Node reports it, for example `ENOTDIR` when the
+   * path is a file, or `EACCES` from `save()` when the process may not write there.
    */
   readonly dir: string
 }
@@ -27,7 +31,7 @@ export interface LocalFileSessionStoreOptions {
 /**
  * File-system {@link SessionStore} that persists each session as a JSONL file
  * `<dir>/<agentId>/<sessionId>.jsonl`. Both ids are encoded with {@link encodeId}, so any id
- * maps to its own file inside `dir`; the agent directory is created on the first save.
+ * maps to its own file inside `dir`; `dir` and the agent directory are created on the first save.
  *
  * Each `save()` appends a new line; `load()` reads the last line; `loadHistory()`
  * reads all lines. No locking is performed — suitable for single-process use.
