@@ -22,8 +22,8 @@ export interface LocalFileSessionStoreOptions {
    * It does not have to exist. The constructor does not touch the disk; the first `save()`
    * creates the directory, with its missing parents. Until then `load()`, `loadHistory()` and
    * `findRequest()` find nothing and `branch()` throws `BranchNotFoundError`.
-   * Any other file-system error is passed on as Node reports it, for example `ENOTDIR` when the
-   * path is a file, or `EACCES` from `save()` when the process may not write there.
+   * Any other file-system error is passed on as Node reports it, for example `ENOTDIR` on Linux when the
+   * path is a file (other systems may report another code), or `EACCES` from `save()` when the process may not write there.
    */
   readonly dir: string
 }

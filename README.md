@@ -148,7 +148,8 @@ The `dir` directory does not have to exist. The constructor does not touch the d
 
 - Before the first save, and for any session that has no file: `load()` and `findRequest()` return `null`, `loadHistory()` returns `[]`, and `branch()` throws `BranchNotFoundError`. None of them creates anything.
 - A `save()` that fails the version check (`ConcurrentModificationError`) creates nothing either.
-- Any other file-system error is passed on as Node reports it. When `dir` is a file, every method rejects with `ENOTDIR`. When the process may not write to `dir`, the read methods still work and `save()` rejects with `EACCES`.
+- Any other file-system error is passed on as Node reports it. When `dir` is a file, every method rejects with `ENOTDIR` on Linux, where this was checked. Other systems may report another code. Windows, for example, may report `ENOENT`, and the read methods then return nothing, as for a missing session.
+- When the process may not write to `dir`, the read methods still work and `save()` rejects with `EACCES`.
 
 Ids are used as names almost as they are. Only `%`, `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`, control characters and a leading `.` are percent-encoded (`a/b` → `a%2Fb`, `.hidden` → `%2Ehidden`), so every id gets its own file inside `dir`, and names like `trợ-lý` or `phiên 1` stay readable.
 
@@ -175,7 +176,7 @@ new LocalFileSessionStore(options: { dir: string })
 
 ### Methods
 
-All methods have the same signatures as `InMemorySessionStore`. See [`load`](#loadsessionid-string-promise), [`save`](#savesessionid-string-run-storedrun-promisevoid), [`loadHistory`](#loadhistorysessionid-string-promise), [`branch`](#branchsessionid-string-runid-string-promisestring), and `findRequest` above for parameter details. `findRequest` reads the session's whole file, like `loadHistory`.
+All methods have the same signatures as `InMemorySessionStore`. See [`load`](#loadagentid-string-sessionid-string-promisestoredrun--null), [`save`](#saveagentid-string-sessionid-string-run-storedrun-promisevoid), [`loadHistory`](#loadhistoryagentid-string-sessionid-string-promisestoredrun), [`branch`](#branchagentid-string-sessionid-string-runid-string-promisestring), and [`findRequest`](#findrequestagentid-string-sessionid-string-requestid-string-promisestoredrun--null) above for parameter details. `findRequest` reads the session's whole file, like `loadHistory`.
 
 ### When to Use `LocalFileSessionStore`
 
@@ -253,6 +254,7 @@ try {
 - **At a step boundary** (before every step but the first of a run that holds a claim): the run stops there and settles `$error` with `LeaseExpiredError`, whose `cause` is this error. No further step runs and nothing is saved.
 - **`await ctx.keepAlive()`** in a step: the promise rejects with this error. Uncaught, it fails the step like any other error the step throws.
 - **`ctx.keepAlive({ every })`** (background renewal): the error is ignored, and the run stops at the next step boundary.
+- **A debug session** (`agent.debug()`): while it holds the run at a stop, it renews the claim every third of the claim TTL. The error is ignored there too. When the run goes on, it stops at the next step boundary.
 
 ## When to Use `InMemorySessionStore`
 

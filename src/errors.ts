@@ -1,6 +1,7 @@
-// NOTE: These store error classes are deliberately re-declared (byte-identically)
-// in each store package — @noetaris/harness-store, -store-postgres, -store-redis —
-// rather than shared from one package. This keeps the heavy-dependency stores
+// NOTE: These store error classes are deliberately re-declared in each store
+// package — @noetaris/harness-store, -store-postgres, -store-redis — rather than
+// shared from one package. The code of each class is the same in all three; the
+// JSDoc differs, since it describes when that package's stores throw the error. This keeps the heavy-dependency stores
 // (postgres, redis) from taking a runtime dependency on @noetaris/harness-store
 // just to obtain error classes. Consumers catch these by class within each
 // package's own public API; identity is not shared across package boundaries.
@@ -22,12 +23,14 @@ export class BranchNotFoundError extends Error {
  * no claims and never throw it.
  *
  * The framework calls `extendClaim` before every step but the first of a run that holds a claim,
- * and from `ctx.keepAlive()`. It recognises this error by its `name`:
+ * from `ctx.keepAlive()`, and from a debug session. It recognises this error by its `name`:
  * - at a step boundary the run stops there and settles `$error` with `LeaseExpiredError`, whose
  *   `cause` is this error;
  * - `await ctx.keepAlive()` rejects with this error inside the step;
  * - the background renewal `ctx.keepAlive({ every })` ignores it, and the run stops at the next
- *   step boundary.
+ *   step boundary;
+ * - a debug session renews the claim while it holds the run at a stop. It ignores this error,
+ *   and the run stops at the next step boundary once it goes on.
  */
 export class LeaseNotFoundError extends Error {
   readonly sessionId: string
