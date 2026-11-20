@@ -153,6 +153,8 @@ The `dir` directory does not have to exist. The constructor does not touch the d
 
 Ids are used as names almost as they are. Only `%`, `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`, control characters and a leading `.` are percent-encoded (`a/b` → `a%2Fb`, `.hidden` → `%2Ehidden`), so every id gets its own file inside `dir`, and names like `trợ-lý` or `phiên 1` stay readable.
 
+An agent id or session id with a lone surrogate (such as `'\ud800'`) is rejected with a `TypeError` by every method, before it touches the disk. The file system would write it as U+FFFD, so two different ids would share a file.
+
 > **Changed layout.** Earlier versions wrote `{dir}/{agentId}_{sessionId}.jsonl`, where two different id pairs could share a file (`a_b` + `c` and `a` + `b_c`) and an id containing `../` wrote outside `dir`. Files in the old layout are not read; there is no migration.
 
 ### Quick Start

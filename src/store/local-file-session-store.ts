@@ -15,6 +15,21 @@ function encodeId(id: string): string {
   return id.replace(/^\.|[%/\\<>:"|?*\u0000-\u001f]/g, c => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)
 }
 
+// A UTF-16 surrogate that is not part of a pair.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+/**
+ * Throws a `TypeError` when `agentId` or `sessionId` holds a lone surrogate. The file system gets
+ * names as UTF-8, where a lone surrogate becomes U+FFFD, so two such ids would share a file.
+ */
+function checkIds(method: string, agentId: string, sessionId: string): void {
+  for (const [name, id] of [['agentId', agentId], ['sessionId', sessionId]] as const) {
+    if (LONE_SURROGATE.test(id)) {
+      throw new TypeError(`${method}: ${name} must be a well-formed string — got a string with a lone surrogate`)
+    }
+  }
+}
+
 /** Options for {@link LocalFileSessionStore}. */
 export interface LocalFileSessionStoreOptions {
   /**
@@ -38,6 +53,9 @@ export interface LocalFileSessionStoreOptions {
  *
  * Supports the full optional API: `loadHistory`, `branch` and `findRequest`.
  *
+ * Every method rejects with a `TypeError`, before it touches the disk, when `agentId` or
+ * `sessionId` holds a lone surrogate.
+ *
  * @example
  * ```ts
  * const store = new LocalFileSessionStore({ dir: '/var/data/sessions' })
@@ -56,6 +74,7 @@ export class LocalFileSessionStore implements SessionStore {
   }
 
   async load(agentId: string, sessionId: string): Promise<StoredRun | null> {
+    checkIds('load', agentId, sessionId)
     try {
       const content = await readFile(this.filePath(agentId, sessionId), 'utf8')
       const lines = content.split('\n').filter(l => l.length > 0)
@@ -71,6 +90,7 @@ export class LocalFileSessionStore implements SessionStore {
   }
 
   async save(agentId: string, sessionId: string, run: StoredRun): Promise<void> {
+    checkIds('save', agentId, sessionId)
     const current = await this.load(agentId, sessionId)
     const expectedVersion = current !== null ? current.version + 1 : 0
     if (run.version !== expectedVersion) {
@@ -81,6 +101,7 @@ export class LocalFileSessionStore implements SessionStore {
   }
 
   async loadHistory(agentId: string, sessionId: string): Promise<StoredRun[]> {
+    checkIds('loadHistory', agentId, sessionId)
     try {
       const content = await readFile(this.filePath(agentId, sessionId), 'utf8')
       return content.split('\n').filter(l => l.length > 0).map(l => JSON.parse(l) as StoredRun) // as: JSON.parse returns unknown; each line is a StoredRun written by save()
@@ -93,10 +114,12 @@ export class LocalFileSessionStore implements SessionStore {
   }
 
   async findRequest(agentId: string, sessionId: string, requestId: string): Promise<StoredRun | null> {
+    checkIds('findRequest', agentId, sessionId)
     return newestWithRequest(await this.loadHistory(agentId, sessionId), requestId)
   }
 
   async branch(agentId: string, sessionId: string, runId: string): Promise<string> {
+    checkIds('branch', agentId, sessionId)
     const history = await this.loadHistory(agentId, sessionId)
     const source = history.filter(entry => entry.runId === runId).at(-1)
 

@@ -1035,3 +1035,77 @@ describe('LocalFileSessionStore — the directory', () => {
     }
   })
 })
+
+describe('LocalFileSessionStore — ids with a lone surrogate', () => {
+  let root: string
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), 'lfss-surrogate-'))
+  })
+
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const loneSurrogates = [
+    ['an agent id with a lone high surrogate', 'agent\ud800', 'sess1', /agentId must be a well-formed string/],
+    ['an agent id with a lone low surrogate', '\udc00agent', 'sess1', /agentId must be a well-formed string/],
+    ['a session id with a lone high surrogate', 'agentA', 'sess\ud800', /sessionId must be a well-formed string/],
+    ['a session id with a lone low surrogate', 'agentA', '\udc00sess', /sessionId must be a well-formed string/],
+  ] as const
+
+  for (const [index, [what, agentId, sessionId, message]] of loneSurrogates.entries()) {
+    it(`rejects ${what} in every method with a TypeError and writes nothing`, async () => {
+      // arrange
+      const dir = join(root, `reject-${index}`)
+      const store = new LocalFileSessionStore({ dir })
+
+      // act
+      const calls = [
+        store.save(agentId, sessionId, makeRun({ agentId, sessionId })),
+        store.load(agentId, sessionId),
+        store.loadHistory(agentId, sessionId),
+        store.findRequest(agentId, sessionId, 'req-1'),
+        store.branch(agentId, sessionId, 'run-default'),
+      ]
+
+      // assert
+      for (const call of calls) {
+        await expect(call).rejects.toThrow(TypeError)
+        await expect(call).rejects.toThrow(message)
+      }
+      await expect(access(dir)).rejects.toThrow(/ENOENT/)
+    })
+  }
+
+  it('does not load the run of another session whose id differs only by a lone surrogate', async () => {
+    // arrange: the file name is written as UTF-8, where a lone surrogate becomes U+FFFD
+    const store = new LocalFileSessionStore({ dir: join(root, 'collide') })
+    await store.save('agentA', 'sess�', makeRun({ agentId: 'agentA', sessionId: 'sess�' }))
+
+    // act + assert
+    await expect(store.load('agentA', 'sess\ud800')).rejects.toThrow(TypeError)
+    await expect(store.loadHistory('agentA', 'sess\udbff')).rejects.toThrow(TypeError)
+  })
+
+  it('saves, loads, finds and branches with ids that hold a surrogate pair', async () => {
+    // arrange
+    const dir = join(root, 'pairs')
+    const store = new LocalFileSessionStore({ dir })
+    const agentId = 'agent-\u{1F680}'
+    const sessionId = 'sess-\u{1F680}'
+
+    // act
+    await store.save(agentId, sessionId, makeRun({ agentId, sessionId, version: 0, runId: 'r-\u{1F600}', requestId: 'q-\u{1F600}' }))
+    await store.save(agentId, sessionId, makeRun({ agentId, sessionId, version: 1 }))
+    const loaded = await store.load(agentId, sessionId)
+    const found = await store.findRequest(agentId, sessionId, 'q-\u{1F600}')
+    const branched = await store.branch(agentId, sessionId, 'r-\u{1F600}')
+
+    // assert
+    expect(loaded).toMatchObject({ agentId, sessionId, version: 1 })
+    expect(found).toMatchObject({ runId: 'r-\u{1F600}' })
+    expect(await store.loadHistory(agentId, branched)).toHaveLength(1)
+    expect(await tree(dir)).toEqual([`${agentId}/`, `${agentId}/${branched}.jsonl`, `${agentId}/${sessionId}.jsonl`].sort())
+  })
+})
