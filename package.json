@@ -1,6 +1,7 @@
 {
   "name": "@noetaris/harness-store",
   "version": "0.6.3",
+  "license": "MIT",
   "description": "Session store implementations for @noetaris/harness",
   "type": "module",
   "repository": {
